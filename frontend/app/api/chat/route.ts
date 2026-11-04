@@ -87,6 +87,11 @@ export async function POST(req: Request) {
       temperature: 0.7,
       maxRetries: 0,
       abortSignal: req.signal,
+      // Streaming failures happen after the response headers are sent, so they can
+      // only be logged here; the client reports the empty stream to the user.
+      onError: ({ error }: { error: unknown }) => {
+        console.error("Chat API stream error:", classifyAIError(error), error);
+      },
     });
 
     return result.toTextStreamResponse();

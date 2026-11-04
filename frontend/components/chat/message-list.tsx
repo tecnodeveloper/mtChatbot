@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Copy, ThumbsUp, ThumbsDown, AlertTriangle, AlertCircle } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import { FeedbackPanel } from "../feedback/feedback-panel";
+import { isAIErrorContent } from "@/lib/ai-errors";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 
 interface MessageListProps {
@@ -151,7 +152,10 @@ export const MessageList: FC<MessageListProps> = ({
         const isAssistant = item.role === "assistant";
         // Mandatory feedback evaluation appears 2s after response completion, never during response generation
         const isCompletedAndVisible = Boolean(item.id && visibleFeedbackIds?.has(item.id));
-        const showFeedback = isAssistant && Boolean(chatId) && !isSending && isCompletedAndVisible;
+        // Failed AI calls are never rated, so they get no evaluation panel
+        const isErrorItem = Boolean(item.isError || item.error || (isAssistant && isAIErrorContent(item.content)));
+        const showFeedback =
+          isAssistant && Boolean(chatId) && !isSending && isCompletedAndVisible && !isErrorItem;
         const isEvaluated = Boolean(item.id && evaluatedMessageIds?.has(item.id));
 
         return (

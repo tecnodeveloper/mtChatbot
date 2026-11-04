@@ -27,7 +27,12 @@ import {
 } from "@/db";
 import { consumeReadableStream } from "@/lib/consume-stream";
 import { convertFileToBase64 } from "@/lib/utils";
-import { classifyAIError, AIErrorSpec } from "@/lib/ai-errors";
+import {
+  classifyAIError,
+  formatAIErrorContent,
+  isAIErrorContent,
+  AIErrorSpec,
+} from "@/lib/ai-errors";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
@@ -52,12 +57,17 @@ export function useDashboard() {
 
   const currentChat = chats.find(c => c.id === currentChatId);
   const assistantMessages = currentChat?.messages.filter(m => m.role === "assistant") || [];
-  const latestAssistantMsg = assistantMessages[assistantMessages.length - 1];
+  // Failed AI calls are shown as assistant bubbles but never get a feedback panel,
+  // so they must not count towards the mandatory evaluation or the chat would lock forever.
+  const ratableAssistantMessages = assistantMessages.filter(
+    m => !m.isError && !m.error && !isAIErrorContent(m.content),
+  );
+  const latestAssistantMsg = ratableAssistantMessages[ratableAssistantMessages.length - 1];
 
   // Mandatory feedback evaluation appears after every user message response.
   // The user cannot submit another message until the required evaluation is completed.
-  const hasUnevaluated = assistantMessages.some(m => Boolean(m.id && !evaluatedMessageIds.has(m.id)));
-  const isInputLocked = assistantMessages.length > 0 && hasUnevaluated && !isSending;
+  const hasUnevaluated = ratableAssistantMessages.some(m => Boolean(m.id && !evaluatedMessageIds.has(m.id)));
+  const isInputLocked = ratableAssistantMessages.length > 0 && hasUnevaluated && !isSending;
 
   const handleFeedbackSubmitted = (messageId?: string) => {
     const targetId = messageId || latestAssistantMsg?.id;
@@ -102,6 +112,7 @@ export function useDashboard() {
                 role: m.role,
                 content: m.content,
                 timestamp: m.created_at,
+                isError: m.role === "assistant" && isAIErrorContent(m.content),
               })),
             };
           }),
@@ -115,7 +126,7 @@ export function useDashboard() {
         const initialVisibleIds = new Set<string>();
         chatsWithMessages.forEach((c: any) => {
           c.messages.forEach((m: any) => {
-            if (m.role === "assistant" && m.id) {
+            if (m.role === "assistant" && m.id && !m.isError) {
               initialVisibleIds.add(m.id);
             }
           });
@@ -296,11 +307,17 @@ export function useDashboard() {
       const controller = new AbortController();
       abortControllerRef.current = controller;
 
-      // 20-second timeout: abort if no response or taking longer than 20s
-      timeoutId = setTimeout(() => {
-        isTimedOut = true;
-        controller.abort("TIMEOUT_20S");
-      }, 20000);
+      // 20-second stall guard: abort when the provider sends nothing for 20 seconds.
+      // Re-armed on every streamed chunk, so a long but live answer is never cut off
+      // and reported as a timeout while it is still arriving.
+      const armTimeout = () => {
+        if (timeoutId) clearTimeout(timeoutId);
+        timeoutId = setTimeout(() => {
+          isTimedOut = true;
+          controller.abort("TIMEOUT_20S");
+        }, 20000);
+      };
+      armTimeout();
 
       const systemPrompt = typeof window !== "undefined" ? localStorage.getItem("multiturn_system_prompt") : null;
       // Immediately clear so it only applies to this initiated chat session and does NOT leak into new chats
@@ -326,14 +343,22 @@ export function useDashboard() {
       });
 
       if (!response.ok) {
-        let errorMsg = "Failed to get AI response";
+        let serverSpec: AIErrorSpec | null = null;
+        let errorMsg = `Error ${response.status}: Failed to get AI response`;
         try {
           const errorData = await response.json();
-          errorMsg = errorData.error || `Error ${response.status}: Failed to get AI response`;
+          if (errorData?.error_detail?.kind) serverSpec = errorData.error_detail as AIErrorSpec;
+          if (errorData?.error) errorMsg = errorData.error;
         } catch {
-          errorMsg = `Error ${response.status}: Failed to get AI response`;
+          // No JSON body on the error response; the status line is all we have
         }
-        throw new Error(errorMsg);
+        // Keep the server's classification instead of re-guessing it from the message text
+        throw Object.assign(
+          new Error(errorMsg),
+          serverSpec
+            ? { kind: serverSpec.kind, code: serverSpec.code, retryable: serverSpec.retryable }
+            : { status: response.status },
+        );
       }
 
       if (!response.body) throw new Error("No response body");
@@ -358,6 +383,7 @@ export function useDashboard() {
       await consumeReadableStream(
         response.body,
         (chunk) => {
+          armTimeout();
           fullContent += chunk;
           setChats((prev) =>
             prev.map((c) =>
@@ -375,9 +401,23 @@ export function useDashboard() {
         controller.signal,
       );
 
-      // If fullContent is empty, the model failed during stream
+      // A stalled or cancelled stream is not a complete answer, even when partial text arrived,
+      // so it must not be stored or sent to the evaluation panel as a real response
+      if (controller.signal.aborted) {
+        throw Object.assign(
+          new Error("The AI response was interrupted before it finished."),
+          { kind: isTimedOut ? "TIMEOUT" : "UNKNOWN" },
+        );
+      }
+
+      // Stream opened but produced nothing: an upstream failure, not a client timeout
       if (!fullContent || fullContent.trim().length === 0) {
-        throw new Error("Gemini API failed to return a response. The model endpoint is unavailable, overloaded, or timed out.");
+        throw Object.assign(
+          new Error(
+            `${selectedProvider || "The AI provider"} returned an empty response. The model is unavailable or overloaded.`,
+          ),
+          { kind: "UPSTREAM_5XX" },
+        );
       }
 
       // FR10: Calculate explicit response duration delta
@@ -457,11 +497,7 @@ export function useDashboard() {
       toast.error(classified.message);
 
       // Structured error representation
-      const errorContent = `⚠️ **${classified.message}**\n\n*${
-        classified.retryable
-          ? "This issue is usually temporary. Please try again in a few moments."
-          : "Please check your configuration or select another model."
-      }*`;
+      const errorContent = formatAIErrorContent(classified);
       const errorMsgId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).substring(2, 11);
 
       setChats((prev) =>

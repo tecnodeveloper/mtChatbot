@@ -128,7 +128,10 @@ export function classifyAIError(err: any): AIErrorSpec {
     return {
       kind: "TIMEOUT",
       code: spec.code,
-      message: "AI request timed out after 20 seconds. Please try again.",
+      message:
+        err === "TIMEOUT_20S"
+          ? "The AI provider sent nothing for 20 seconds. Please try again."
+          : "The AI request timed out before a response arrived. Please try again.",
       retryable: spec.retryable,
     };
   }
@@ -226,4 +229,28 @@ export function classifyAIError(err: any): AIErrorSpec {
     message: err.message || spec.defaultMessage,
     retryable: spec.retryable,
   };
+}
+
+/**
+ * Marker that opens every assistant bubble standing in for a failed AI call.
+ * Used to recognise those rows again after they are reloaded from the database,
+ * where they are stored as ordinary assistant messages.
+ */
+export const AI_ERROR_MESSAGE_PREFIX = "⚠️ **";
+
+/**
+ * True when a stored assistant message is a failure placeholder rather than a real answer.
+ */
+export function isAIErrorContent(content?: string | null): boolean {
+  return typeof content === "string" && content.trimStart().startsWith(AI_ERROR_MESSAGE_PREFIX);
+}
+
+/**
+ * Renders a classified error as the assistant-visible message body.
+ */
+export function formatAIErrorContent(spec: AIErrorSpec): string {
+  const hint = spec.retryable
+    ? "This issue is usually temporary. Please try again in a few moments."
+    : "Please check your configuration or select another model.";
+  return `${AI_ERROR_MESSAGE_PREFIX}${spec.message}**\n\n*${hint}*`;
 }
