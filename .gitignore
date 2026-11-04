@@ -18,7 +18,7 @@ var/
 wheels/
 *.egg-info/
 .installed.cfg
-*.eggNaruto (Hindi Dubbed) Season 7
+*.egg
 
 # IDE
 .vscode/
@@ -46,3 +46,7 @@ node_modules/
 MEMORY.md
 learning-reference.md
 .commandcode/
+
+# Build artifacts & local CLI state
+*.tsbuildinfo
+**/supabase/.temp/
