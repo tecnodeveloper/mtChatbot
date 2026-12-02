@@ -128,18 +128,8 @@ export function useAnalytics(options?: {
     try {
       const sessionParam = mode === "this_session" && sessionId ? `&session_id=${sessionId}` : "";
       const userQuery = `?user_id=${user.id}${sessionParam}`;
-      let response = await fetch(`/api/analytics${userQuery}`);
-      
-      if (!response.ok) {
-        const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
-        try {
-          const pyRes = await fetch(`${apiUrl}/api/analytics${userQuery}`);
-          if (pyRes.ok) {
-            response = pyRes;
-          }
-        } catch {}
-      }
 
+      const response = await fetch(`/api/analytics${userQuery}`);
       if (!response.ok) {
         let errMessage = "Don't worry - the analytics module is currently not working.";
         try {
