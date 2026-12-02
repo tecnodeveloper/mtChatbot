@@ -1,6 +1,7 @@
 "use client";
 
 import { FC, useState, useEffect, useCallback } from "react";
+import { AlertTriangle } from "lucide-react";
 import { AnalyticsHeader } from "@/components/analytics/header";
 import { NavigationTabs, AnalyticsTabId, ANALYTICS_TABS } from "@/components/analytics/navigation-tabs";
 import { OverviewStats } from "@/components/analytics/overview-stats";
@@ -104,6 +105,10 @@ const AnalyticsPage: FC<AnalyticsPageProps> = ({ initialTab, initialSessionId })
   }, [initialTab]);
 
   const isBackendOffline = backendHealth === "unhealthy";
+  // Database health and data availability are separate states: a failed health check or refresh
+  // must not hide analytics that have already loaded. The offline screen is only for "nothing loaded".
+  const showOfflineView = isBackendOffline && !data;
+  const showStaleNotice = Boolean(data) && (isBackendOffline || Boolean(error));
   const isInitialLoading = loading && !data && !isBackendOffline;
 
   return (
@@ -127,14 +132,34 @@ const AnalyticsPage: FC<AnalyticsPageProps> = ({ initialTab, initialSessionId })
           <NavigationTabs
             activeTab={activeTab}
             onTabChange={handleTabChange}
-            disabled={isBackendOffline}
+            disabled={showOfflineView}
           />
         </div>
 
         {/* Main Analytics Container */}
         <main className="flex-1 p-4 sm:p-8 pb-32 max-w-[1600px] mx-auto w-full">
           {/* Critical Requirement: Service Offline State suppresses all stale analytics */}
-          {isBackendOffline ? (
+          {showStaleNotice && (
+            <div
+              role="status"
+              className="mb-6 w-full p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-500 text-[12px] flex items-center gap-2"
+            >
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <span className="flex-1">
+                Could not refresh analytics{error ? `: ${error}` : " (database unreachable)"}. Showing the last loaded data.
+              </span>
+              <button
+                type="button"
+                onClick={handleRetry}
+                disabled={isRetrying}
+                className="px-2.5 py-1 rounded-lg border border-amber-500/30 hover:bg-amber-500/10 disabled:opacity-50"
+              >
+                {isRetrying ? "Retrying…" : "Retry"}
+              </button>
+            </div>
+          )}
+
+          {showOfflineView ? (
             <BackendOfflineView
               onRetry={handleRetry}
               onRefreshStatus={checkHealth}
