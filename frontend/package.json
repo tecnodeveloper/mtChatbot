@@ -9,7 +9,7 @@
     "lint": "next lint",
     "lint:fix": "next lint --fix",
     "type-check": "tsc --noEmit",
-    "test": "node scripts/test-analytics-metrics.mjs && node scripts/test-topic-fixtures.mjs && node scripts/test-ai-error-fixtures.mjs",
+    "test": "node scripts/test-analytics-metrics.mjs && node scripts/test-health-check.mjs && node scripts/test-topic-fixtures.mjs && node scripts/test-ai-error-fixtures.mjs",
     "format:write": "prettier --write \"{app,lib,components,context,types,hooks}/**/*.{ts,tsx}\" --cache",
     "format:check": "prettier --check \"{app,lib,components,context,types,hooks}/**/*.{ts,tsx}\" --cache"
   },

@@ -61,7 +61,7 @@ export function AnalyticsHeader({
           {backendHealth === "checking" && (
             <div
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[12px] font-medium border border-amber-500/30 bg-amber-500/10 text-amber-500"
-              title="Checking Python backend and chart services..."
+              title="Checking database connection..."
             >
               <RotateCw className="h-3 w-3 animate-spin text-amber-500" />
               <span className="font-semibold tracking-wide">CHECKING</span>
@@ -71,7 +71,7 @@ export function AnalyticsHeader({
           {backendHealth === "healthy" && (
             <div
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[12px] font-medium border border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-              title="Backend and chart services operational — Live Mode ON"
+              title="Database connected — Live Mode ON"
             >
               <span className="relative flex h-2 w-2">
                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
@@ -85,7 +85,7 @@ export function AnalyticsHeader({
             <div className="inline-flex items-center gap-2">
               <div
                 className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[12px] font-medium border border-zinc-500/30 bg-zinc-500/10 text-zinc-400"
-                title="Python backend or chart service offline — Live Mode OFF"
+                title="Database unreachable — Live Mode OFF"
               >
                 <span className="h-2 w-2 rounded-full bg-zinc-400" />
                 <span className="font-semibold tracking-wide">LIVE OFF</span>

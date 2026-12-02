@@ -72,9 +72,7 @@ export interface AnalyticsData {
 export type BackendHealthStatus = "checking" | "healthy" | "unhealthy";
 
 export interface BackendHealthDetails {
-  api: boolean;
-  chart_service: boolean;
-  data_source: boolean;
+  database: boolean;
 }
 
 export function useAnalytics(options?: {
@@ -88,11 +86,7 @@ export function useAnalytics(options?: {
 
   // Specification: Initial state must be "checking" (unknown), never assumed true
   const [backendHealth, setBackendHealth] = useState<BackendHealthStatus>("checking");
-  const [healthDetails, setHealthDetails] = useState<BackendHealthDetails>({
-    api: false,
-    chart_service: false,
-    data_source: false,
-  });
+  const [healthDetails, setHealthDetails] = useState<BackendHealthDetails>({ database: false });
 
   const mode = options?.mode || "all_sessions";
   const sessionId = options?.sessionId;
@@ -106,34 +100,20 @@ export function useAnalytics(options?: {
         signal: AbortSignal.timeout(3000),
       });
 
-      if (!response.ok) {
-        setBackendHealth("unhealthy");
-        healthRef.current = "unhealthy";
-        setHealthDetails({ api: false, chart_service: false, data_source: false });
-        return false;
-      }
-
-      const health = await response.json();
-      const isHealthy =
-        health.status === "healthy" &&
-        health.services?.api === true &&
-        health.services?.chart_service === true &&
-        health.services?.data_source === true;
+      // /api/health answers 503 with a JSON body when the database is down, so read it either way
+      const health = await response.json().catch(() => null);
+      const isHealthy = response.ok && health?.status === "healthy" && health?.database?.ok === true;
 
       const newStatus = isHealthy ? "healthy" : "unhealthy";
       setBackendHealth(newStatus);
       healthRef.current = newStatus;
-      setHealthDetails({
-        api: Boolean(health.services?.api),
-        chart_service: Boolean(health.services?.chart_service),
-        data_source: Boolean(health.services?.data_source),
-      });
+      setHealthDetails({ database: isHealthy });
 
       return isHealthy;
     } catch {
       setBackendHealth("unhealthy");
       healthRef.current = "unhealthy";
-      setHealthDetails({ api: false, chart_service: false, data_source: false });
+      setHealthDetails({ database: false });
       return false;
     }
   }, []);

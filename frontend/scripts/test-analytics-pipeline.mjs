@@ -35,9 +35,8 @@ async function runTests() {
     assert(res.status === 200, `Health endpoint returns 200 OK (got ${res.status})`);
     const data = await res.json();
     assert(data.status === "healthy", `Status is "healthy" (got ${data.status})`);
-    assert(data.services?.api === true, "Service: api is true");
-    assert(data.services?.chart_service === true, "Service: chart_service is true");
-    assert(data.services?.data_source === true, "Service: data_source is true");
+    assert(data.database?.ok === true, "Database check: ok is true");
+    assert(typeof data.database?.latency_ms === "number", "Database check reports latency_ms");
   } catch (err) {
     assert(false, `Health check request failed: ${err.message}`);
   }
