@@ -4,6 +4,7 @@ export const dynamic = "force-dynamic";
 
 import { TOPIC_CODES, TOPIC_LABELS, classifyTopic, resolveTopic } from "@/lib/classify-topic";
 import { isFailedAttempt } from "@/lib/ai-errors";
+import { fetchAllRows, fetchAllRowsForIds } from "@/lib/supabase-rest";
 import {
   type CorrectnessTally,
   ACCURACY_FORMULA,
@@ -60,32 +61,28 @@ export async function GET(req: Request) {
     }
 
     const sessionFilter = sessionId && sessionId !== "all" ? `&chat_id=eq.${sessionId}` : "";
-    const feedbackUrl = `${supabaseUrl}/rest/v1/feedback?select=*&user_id=eq.${userId}${sessionFilter}${dateFilter}&order=created_at.desc`;
-    const messagesUrl = `${supabaseUrl}/rest/v1/messages?select=*&user_id=eq.${userId}${sessionFilter}${dateFilter}&order=created_at.asc`;
-    const domainsUrl = `${supabaseUrl}/rest/v1/domains?select=*`;
-    const chatsUrl = `${supabaseUrl}/rest/v1/chats?select=id,title,created_at,updated_at&user_id=eq.${userId}&order=created_at.desc`;
-    const summariesUrl = `${supabaseUrl}/rest/v1/analytics_summary?select=*&order=created_at.desc`;
+    // Every order ends in the unique id so paging (lib/supabase-rest.ts) is stable across requests
+    const feedbackUrl = `${supabaseUrl}/rest/v1/feedback?select=*&user_id=eq.${userId}${sessionFilter}${dateFilter}&order=created_at.desc,id.desc`;
+    const messagesUrl = `${supabaseUrl}/rest/v1/messages?select=*&user_id=eq.${userId}${sessionFilter}${dateFilter}&order=created_at.asc,id.asc`;
+    const chatsUrl = `${supabaseUrl}/rest/v1/chats?select=id,title,created_at,updated_at&user_id=eq.${userId}&order=created_at.desc,id.desc`;
 
-    const [fRes, mRes, dRes, cRes, sRes] = await Promise.all([
-      fetch(feedbackUrl, { headers, cache: "no-store" }).catch(() => null),
-      fetch(messagesUrl, { headers, cache: "no-store" }).catch(() => null),
-      fetch(domainsUrl, { headers, cache: "no-store" }).catch(() => null),
-      fetch(chatsUrl, { headers, cache: "no-store" }).catch(() => null),
-      fetch(summariesUrl, { headers, cache: "no-store" }).catch(() => null),
+    // FR14: read every row, not just the first 1,000 the REST API returns per request.
+    // Topic and summary rows are fetched only for this user's chats instead of for every user.
+    const chatsResult = await fetchAllRows(chatsUrl, headers);
+    const chatsData: any[] = chatsResult.ok ? chatsResult.rows : [];
+    const userChatIds = chatsData.map((c: any) => c.id);
+
+    const [fResult, mResult, dResult, sResult] = await Promise.all([
+      fetchAllRows(feedbackUrl, headers),
+      fetchAllRows(messagesUrl, headers),
+      fetchAllRowsForIds(`${supabaseUrl}/rest/v1/domains?select=*&order=id.asc`, "chat_id", userChatIds, headers),
+      fetchAllRowsForIds(`${supabaseUrl}/rest/v1/analytics_summary?select=*&order=created_at.desc,id.desc`, "chat_id", userChatIds, headers),
     ]);
 
     // Check if database queries failed due to permission or server errors (e.g. 403 Forbidden, 500, network error)
-    if (!fRes || !mRes || !fRes.ok || !mRes.ok) {
-      let errDetails = "Database service permission or connection issue";
-      try {
-        if (fRes && !fRes.ok) {
-          const body = await fRes.json();
-          if (body?.message) errDetails = body.message;
-        } else if (mRes && !mRes.ok) {
-          const body = await mRes.json();
-          if (body?.message) errDetails = body.message;
-        }
-      } catch {}
+    if (!fResult.ok || !mResult.ok) {
+      const errDetails =
+        (!fResult.ok ? fResult.error : mResult.error) || "Database service permission or connection issue";
 
       return NextResponse.json(
         {
@@ -98,16 +95,15 @@ export async function GET(req: Request) {
       );
     }
 
-    let feedbackData: any[] = fRes && fRes.ok ? await fRes.json() : [];
-    const storedMessages: any[] = mRes && mRes.ok ? await mRes.json() : [];
+    let feedbackData: any[] = fResult.rows;
+    const storedMessages: any[] = mResult.rows;
     // Failed AI attempts are stored as assistant rows (FR10 logs their duration), but they are not
     // model replies: leaving them in would count them as unrated replies and average their
     // failure duration into response-time statistics.
     const messagesData = storedMessages.filter((m: any) => !isFailedAttempt(m));
     const failedAttemptCount = storedMessages.length - messagesData.length;
-    const allDomainsData: any[] = dRes && dRes.ok ? await dRes.json() : [];
-    const chatsData: any[] = cRes && cRes.ok ? await cRes.json() : [];
-    const allSummariesData: any[] = sRes && sRes.ok ? await sRes.json() : [];
+    const allDomainsData: any[] = dResult.ok ? dResult.rows : [];
+    const allSummariesData: any[] = sResult.ok ? sResult.rows : [];
 
     // Scope domains and summaries to this user's chats only (neither table has a direct user_id column)
     const userChatIdSet = new Set(chatsData.map((c: any) => c.id));
