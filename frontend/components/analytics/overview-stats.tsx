@@ -18,19 +18,18 @@ export const OverviewStats: FC<OverviewStatsProps> = ({
 }) => {
   const totalFeedback = data?.summary.total_feedback ?? 0;
   const avgRating = data?.summary.average_rating ?? 0;
-  const correctness = data?.stats.correctness || {};
+  const acc = data?.stats.accuracy;
   const totalAssistantResponses = data?.raw_data_count ?? 0;
 
   const hasFeedback = totalFeedback > 0;
 
-  // Strict accuracy = Correct responses / Evaluated responses × 100
-  const correctPct = Number(correctness.correct || 0);
-  const partialPct = Number(correctness.partial || 0);
-  const strictAccuracyFormatted = hasFeedback ? `${correctPct.toFixed(1)}%` : "N/A";
-
-  // Approximate counts from percentages
-  const correctCount = Math.round((correctPct / 100) * totalFeedback);
-  const partialCount = Math.round((partialPct / 100) * totalFeedback);
+  // Same accuracy figure as the Tables, Graphs and Sessions tabs: (Correct + Partial) ÷ rated replies
+  const accuracyFormatted =
+    acc?.accuracy !== null && acc?.accuracy !== undefined ? `${acc.accuracy.toFixed(1)}%` : "N/A";
+  const strictFormatted =
+    acc?.strict_accuracy !== null && acc?.strict_accuracy !== undefined
+      ? `${acc.strict_accuracy.toFixed(1)}%`
+      : "N/A";
 
   // Evaluation Coverage
   const coveragePct =
@@ -40,16 +39,16 @@ export const OverviewStats: FC<OverviewStatsProps> = ({
 
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-      {/* 1. Accuracy Rate (Strict: Correct / Evaluated * 100) */}
+      {/* 1. Accuracy Rate ((Correct + Partial) / rated replies * 100) */}
       <StatCard
         title="Accuracy rate"
-        value={strictAccuracyFormatted}
+        value={accuracyFormatted}
         subtitle={
-          hasFeedback
-            ? `${correctCount} strictly correct (${totalFeedback} evaluated)`
+          acc && acc.rated > 0
+            ? `${acc.correct} correct + ${acc.partial} partial of ${acc.rated} rated · strict ${strictFormatted}`
             : "N/A (Awaiting evaluations)"
         }
-        tooltip="Strict accuracy formula: Correct responses / Evaluated responses × 100. Unevaluated responses are excluded."
+        tooltip={`Accuracy formula: ${acc?.formula ?? "(Correct + Partial) ÷ rated replies × 100"}. Strict accuracy counts Correct only. Replies without a correctness verdict are excluded.`}
         icon={<Target className="h-6 w-6" />}
         isLoading={isLoading}
       />

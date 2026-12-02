@@ -111,6 +111,12 @@ export const SessionDetailView: FC<SessionDetailViewProps> = ({
             Incorrect
           </span>
         );
+      case "unrated":
+        return (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] text-muted-foreground border border-dashed border-border">
+            Unrated
+          </span>
+        );
       default:
         return (
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] text-muted-foreground bg-muted/30 border border-border">

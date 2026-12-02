@@ -1,6 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createRouteClient } from "@/lib/supabase/route";
 import { TOPIC_LABELS } from "@/lib/classify-topic";
+import { isFailedAttempt } from "@/lib/ai-errors";
+import {
+  type CorrectnessTally,
+  accuracyPct,
+  addVerdict,
+  parseCorrectness,
+  parseRating,
+  strictAccuracyPct,
+} from "@/lib/analytics-metrics";
 
 export interface FinalizeOptions {
   allowPartial?: boolean;
@@ -108,7 +117,9 @@ export async function finalizeSession(
     supabase.from("domains").select("*").eq("chat_id", chatId),
   ]);
 
-  const messages = msgsResult.data || [];
+  // Failed AI attempts are not replies: they cannot be rated, so they must neither block finalization
+  // nor enter the reply count and average response time saved in the summary.
+  const messages = (msgsResult.data || []).filter((m: any) => !isFailedAttempt(m));
   const feedback = feedbackResult.data || [];
   const domains = domainResult.data || [];
 
@@ -138,28 +149,22 @@ export async function finalizeSession(
   }
 
   // 5. Compute summary metrics
-  let correct = 0;
-  let partial = 0;
-  let incorrect = 0;
+  const tally: CorrectnessTally = { correct: 0, partial: 0, incorrect: 0 };
   let ratingSum = 0;
   let ratingCount = 0;
 
   for (const f of feedback) {
-    const s = String(f.correctness || "").toLowerCase();
-    if (s === "correct") correct += 1;
-    else if (s === "partial") partial += 1;
-    else if (s === "incorrect") incorrect += 1;
+    addVerdict(tally, parseCorrectness(f.correctness));
 
-    if (f.rating && f.rating >= 1 && f.rating <= 4) {
-      ratingSum += Number(f.rating);
+    const r = parseRating(f.rating);
+    if (r !== null) {
+      ratingSum += r;
       ratingCount += 1;
     }
   }
 
-  const accuracyRate =
-    feedback.length > 0
-      ? Number((((correct + partial) / feedback.length) * 100).toFixed(1))
-      : 0.0;
+  const accuracyRate = accuracyPct(tally) ?? 0.0;
+  const strictAccuracyRate = strictAccuracyPct(tally) ?? 0.0;
 
   const avgRating = ratingCount > 0 ? Number((ratingSum / ratingCount).toFixed(2)) : 0.0;
 
@@ -191,10 +196,11 @@ export async function finalizeSession(
       total_user_messages: userMsgs.length,
       total_assistant_responses: assistantMsgs.length,
       total_evaluated_replies: feedback.length,
-      correct_replies: correct,
-      partial_replies: partial,
-      incorrect_replies: incorrect,
+      correct_replies: tally.correct,
+      partial_replies: tally.partial,
+      incorrect_replies: tally.incorrect,
       accuracy_rate: accuracyRate,
+      strict_accuracy_rate: strictAccuracyRate,
       average_rating: avgRating,
       average_response_time: avgResponseTime,
       duration_seconds: durationSeconds,

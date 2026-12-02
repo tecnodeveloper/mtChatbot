@@ -23,12 +23,12 @@ export interface ReplyCorrectnessRecord {
   user_query: string;
   assistant_response: string;
   preview: string;
-  rating: number; // 1 to 4
+  rating: number | null; // 1 to 4; null when the stored row holds no valid rating
   correctness: "correct" | "partial" | "incorrect" | "none";
-  status: "Correct" | "Partial" | "Incorrect";
+  status: "Correct" | "Partial" | "Incorrect" | "Unrated";
   response_time: number | null; // in seconds
   feedback_status: "up" | "down" | "none";
-  length_type: string;
+  length_type: string | null;
   comment?: string;
 }
 
@@ -60,6 +60,7 @@ export interface ResponseTimeSummary {
   count: number;
   unit: string;
   population: string;
+  excluded_failed_attempts?: number;
   metrics: ResponseTimeMetricRow[];
 }
 

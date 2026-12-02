@@ -56,14 +56,14 @@ export const PerformanceInsights: FC<PerformanceInsightsProps> = ({
   const correctness = analyticsData?.stats.correctness || {};
   const totalAssistantResponses = analyticsData?.raw_data_count || 0;
 
+  // Exact counts and the shared accuracy figure from the API, not counts rebuilt from rounded percentages
+  const acc = analyticsData?.stats.accuracy;
   const correctPct = Number(correctness.correct || 0);
-  const partialPct = Number(correctness.partial || 0);
-  const incorrectPct = Number(correctness.incorrect || 0);
-  const accuracy = (correctPct + partialPct).toFixed(1);
+  const accuracy = (acc?.accuracy ?? 0).toFixed(1);
 
-  const correctCount = Math.round((correctPct / 100) * totalFeedback);
-  const partialCount = Math.round((partialPct / 100) * totalFeedback);
-  const incorrectCount = Math.round((incorrectPct / 100) * totalFeedback);
+  const correctCount = acc?.correct ?? 0;
+  const partialCount = acc?.partial ?? 0;
+  const incorrectCount = acc?.incorrect ?? 0;
 
   // Top topic activity
   const topics = analyticsData?.topics || [];
@@ -129,7 +129,7 @@ export const PerformanceInsights: FC<PerformanceInsightsProps> = ({
                   ? `Preliminary accuracy is ${accuracy}% based on ${totalFeedback} evaluation${
                       totalFeedback === 1 ? "" : "s"
                     }. Higher sample sizes will produce more stable trends.`
-                  : `Model achieved ${accuracy}% accuracy across ${totalFeedback} evaluated replies (${correctCount} correct, ${partialCount} partial).`
+                  : `Model achieved ${accuracy}% accuracy across ${acc?.rated ?? totalFeedback} rated replies (${correctCount} correct, ${partialCount} partial).`
               }
               bgColor="bg-[#f5a623]/10"
               iconColor="text-[#f5a623]"

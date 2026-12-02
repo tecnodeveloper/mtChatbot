@@ -22,6 +22,17 @@ export interface AnalyticsData {
   stats: {
     ratings: Record<string, number>;
     correctness: Record<string, number>;
+    // FR17/FR18: exact counts and the one accuracy formula used on every screen
+    accuracy?: {
+      accuracy: number | null;
+      strict_accuracy: number | null;
+      formula: string;
+      rated: number;
+      unrated: number;
+      correct: number;
+      partial: number;
+      incorrect: number;
+    };
     length_distribution: Record<string, number>;
   };
   trends: Array<{
@@ -39,9 +50,9 @@ export interface AnalyticsData {
     model_response?: string;
     feedback: "up" | "down" | "none";
     status: string;
-    rating: number;
+    rating: number | null;
     correctness?: string;
-    length_type?: string;
+    length_type?: string | null;
   }>;
 
   topics: Array<{

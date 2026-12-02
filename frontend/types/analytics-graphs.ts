@@ -38,9 +38,9 @@ export interface ReplyCorrectnessPoint {
   chat_id: string;
   session_title: string;
   topic: string;
-  rating: number; // 1 to 4
-  status: "Correct" | "Partial" | "Incorrect";
-  correctness: "correct" | "partial" | "incorrect";
+  rating: number | null; // 1 to 4
+  status: "Correct" | "Partial" | "Incorrect" | "Unrated";
+  correctness: "correct" | "partial" | "incorrect" | "none";
   preview: string;
   user_query: string;
   assistant_response: string;

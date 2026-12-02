@@ -13,9 +13,9 @@ export interface FeedbackModalItem {
   model_response?: string;
   feedback: "up" | "down" | "none";
   status: string;
-  rating: number;
+  rating: number | null;
   correctness?: string;
-  length_type?: string;
+  length_type?: string | null;
 }
 
 interface FeedbackDetailModalProps {
@@ -97,14 +97,14 @@ export const FeedbackDetailModal: FC<FeedbackDetailModalProps> = ({
                   <Star
                     key={star}
                     className={`w-3.5 h-3.5 ${
-                      star <= item.rating
+                      star <= (item.rating ?? 0)
                         ? "fill-[#f5a623] text-[#f5a623]"
                         : "text-zinc-300 dark:text-zinc-700"
                     }`}
                   />
                 ))}
                 <span className="ml-1 text-[12.5px] font-medium text-foreground">
-                  {item.rating}/4
+                  {item.rating ?? "—"}/4
                 </span>
               </div>
             </div>

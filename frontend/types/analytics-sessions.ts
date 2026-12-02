@@ -19,10 +19,10 @@ export interface SessionPhaseMetrics {
 
 export interface SessionTimelineFeedback {
   id: string;
-  rating: number; // 1 to 4
-  correctness: "correct" | "partial" | "incorrect";
-  status: "Correct" | "Partial" | "Incorrect";
-  length_type: "short" | "to_the_point" | "lengthy";
+  rating: number | null; // 1 to 4; null when the stored row holds no valid rating
+  correctness: "correct" | "partial" | "incorrect" | null;
+  status: "Correct" | "Partial" | "Incorrect" | "Unrated";
+  length_type: "short" | "to_the_point" | "lengthy" | null;
   comment?: string;
   created_at: string;
 }

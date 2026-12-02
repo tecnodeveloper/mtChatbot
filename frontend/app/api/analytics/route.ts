@@ -3,6 +3,19 @@ import { NextResponse } from "next/server";
 export const dynamic = "force-dynamic";
 
 import { TOPIC_CODES, TOPIC_LABELS, classifyTopic, resolveTopic } from "@/lib/classify-topic";
+import { isFailedAttempt } from "@/lib/ai-errors";
+import {
+  type CorrectnessTally,
+  ACCURACY_FORMULA,
+  accuracyPct,
+  addVerdict,
+  correctnessLabel,
+  parseCorrectness,
+  parseLengthType,
+  parseRating,
+  ratedCount,
+  strictAccuracyPct,
+} from "@/lib/analytics-metrics";
 const VALID_DOMAINS = TOPIC_CODES;
 
 export async function GET(req: Request) {
@@ -86,7 +99,12 @@ export async function GET(req: Request) {
     }
 
     let feedbackData: any[] = fRes && fRes.ok ? await fRes.json() : [];
-    const messagesData: any[] = mRes && mRes.ok ? await mRes.json() : [];
+    const storedMessages: any[] = mRes && mRes.ok ? await mRes.json() : [];
+    // Failed AI attempts are stored as assistant rows (FR10 logs their duration), but they are not
+    // model replies: leaving them in would count them as unrated replies and average their
+    // failure duration into response-time statistics.
+    const messagesData = storedMessages.filter((m: any) => !isFailedAttempt(m));
+    const failedAttemptCount = storedMessages.length - messagesData.length;
     const allDomainsData: any[] = dRes && dRes.ok ? await dRes.json() : [];
     const chatsData: any[] = cRes && cRes.ok ? await cRes.json() : [];
     const allSummariesData: any[] = sRes && sRes.ok ? await sRes.json() : [];
@@ -229,7 +247,11 @@ export async function GET(req: Request) {
       median: rtMedian,
       count: validTimes.length,
       unit: "seconds",
-      population: "All assistant messages with recorded latency in active scope",
+      population:
+        failedAttemptCount > 0
+          ? `Successful assistant replies with recorded latency in active scope (${failedAttemptCount} failed attempt${failedAttemptCount === 1 ? "" : "s"} excluded)`
+          : "Successful assistant replies with recorded latency in active scope",
+      excluded_failed_attempts: failedAttemptCount,
       metrics: responseTimeMetrics,
     };
 
@@ -306,8 +328,7 @@ export async function GET(req: Request) {
     const sessionRecords: any[] = [];
     let totalAssistantMsgsAll = 0;
     let totalEvaluatedAll = 0;
-    let totalCorrectAll = 0;
-    let totalPartialAll = 0;
+    const allSessionsTally: CorrectnessTally = { correct: 0, partial: 0, incorrect: 0 };
     let totalDurationAll = 0;
 
     const sortedChats = [...chatsData].sort(
@@ -330,43 +351,29 @@ export async function GET(req: Request) {
       totalAssistantMsgsAll += asstMsgs.length;
       totalEvaluatedAll += cFeedback.length;
 
-      let cCorrect = 0;
-      let cPartial = 0;
-      let cIncorrect = 0;
+      const cTally: CorrectnessTally = { correct: 0, partial: 0, incorrect: 0 };
       const cRatingCounts: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0 };
       let cRatingSum = 0;
       let cRatingCount = 0;
       const cLengthCounts = { short: 0, to_the_point: 0, lengthy: 0 };
 
       for (const f of cFeedback) {
-        const s = String(f.correctness || "").toLowerCase();
-        if (s === "correct") {
-          cCorrect += 1;
-          totalCorrectAll += 1;
-        } else if (s === "partial") {
-          cPartial += 1;
-          totalPartialAll += 1;
-        } else if (s === "incorrect") {
-          cIncorrect += 1;
-        }
+        const verdict = parseCorrectness(f.correctness);
+        addVerdict(cTally, verdict);
+        addVerdict(allSessionsTally, verdict);
 
-        const r = Number(f.rating);
-        if (r >= 1 && r <= 4) {
+        const r = parseRating(f.rating);
+        if (r !== null) {
           cRatingCounts[r] = (cRatingCounts[r] || 0) + 1;
           cRatingSum += r;
           cRatingCount += 1;
         }
 
-        const l = String(f.length_type || "").toLowerCase();
-        if (l === "short") cLengthCounts.short += 1;
-        else if (l === "to_the_point") cLengthCounts.to_the_point += 1;
-        else if (l === "lengthy") cLengthCounts.lengthy += 1;
+        const l = parseLengthType(f.length_type);
+        if (l !== null) cLengthCounts[l] += 1;
       }
 
-      const cAccuracy =
-        cFeedback.length > 0
-          ? Number((((cCorrect + cPartial) / cFeedback.length) * 100).toFixed(1))
-          : null;
+      const cAccuracy = accuracyPct(cTally);
 
       const cAvgRating =
         cRatingCount > 0 ? Number((cRatingSum / cRatingCount).toFixed(2)) : null;
@@ -430,13 +437,11 @@ export async function GET(req: Request) {
         const f = cFeedbackByMsgId[m.id];
         if (f) {
           phaseGroups[pKey].evalCount += 1;
-          const s = String(f.correctness || "").toLowerCase();
-          if (s === "correct") phaseGroups[pKey].correct += 1;
-          else if (s === "partial") phaseGroups[pKey].partial += 1;
-          else if (s === "incorrect") phaseGroups[pKey].incorrect += 1;
+          addVerdict(phaseGroups[pKey], parseCorrectness(f.correctness));
 
-          if (f.rating && f.rating >= 1 && f.rating <= 4) {
-            phaseGroups[pKey].ratingSum += Number(f.rating);
+          const r = parseRating(f.rating);
+          if (r !== null) {
+            phaseGroups[pKey].ratingSum += r;
             phaseGroups[pKey].ratingCount += 1;
           }
         }
@@ -452,7 +457,7 @@ export async function GET(req: Request) {
           correct: phaseGroups.start.correct,
           partial: phaseGroups.start.partial,
           incorrect: phaseGroups.start.incorrect,
-          accuracy: phaseGroups.start.evalCount > 0 ? Number((((phaseGroups.start.correct + phaseGroups.start.partial) / phaseGroups.start.evalCount) * 100).toFixed(1)) : null,
+          accuracy: accuracyPct(phaseGroups.start),
           average_rating: phaseGroups.start.ratingCount > 0 ? Number((phaseGroups.start.ratingSum / phaseGroups.start.ratingCount).toFixed(2)) : null,
           average_response_time: phaseGroups.start.times.length > 0 ? Number((phaseGroups.start.times.reduce((a, b) => a + b, 0) / phaseGroups.start.times.length).toFixed(2)) : null,
         },
@@ -465,7 +470,7 @@ export async function GET(req: Request) {
           correct: phaseGroups.middle.correct,
           partial: phaseGroups.middle.partial,
           incorrect: phaseGroups.middle.incorrect,
-          accuracy: phaseGroups.middle.evalCount > 0 ? Number((((phaseGroups.middle.correct + phaseGroups.middle.partial) / phaseGroups.middle.evalCount) * 100).toFixed(1)) : null,
+          accuracy: accuracyPct(phaseGroups.middle),
           average_rating: phaseGroups.middle.ratingCount > 0 ? Number((phaseGroups.middle.ratingSum / phaseGroups.middle.ratingCount).toFixed(2)) : null,
           average_response_time: phaseGroups.middle.times.length > 0 ? Number((phaseGroups.middle.times.reduce((a, b) => a + b, 0) / phaseGroups.middle.times.length).toFixed(2)) : null,
         },
@@ -478,7 +483,7 @@ export async function GET(req: Request) {
           correct: phaseGroups.end.correct,
           partial: phaseGroups.end.partial,
           incorrect: phaseGroups.end.incorrect,
-          accuracy: phaseGroups.end.evalCount > 0 ? Number((((phaseGroups.end.correct + phaseGroups.end.partial) / phaseGroups.end.evalCount) * 100).toFixed(1)) : null,
+          accuracy: accuracyPct(phaseGroups.end),
           average_rating: phaseGroups.end.ratingCount > 0 ? Number((phaseGroups.end.ratingSum / phaseGroups.end.ratingCount).toFixed(2)) : null,
           average_response_time: phaseGroups.end.times.length > 0 ? Number((phaseGroups.end.times.reduce((a, b) => a + b, 0) / phaseGroups.end.times.length).toFixed(2)) : null,
         },
@@ -512,10 +517,10 @@ export async function GET(req: Request) {
           feedback: f
             ? {
                 id: f.id,
-                rating: Number(f.rating || 4),
-                correctness: String(f.correctness || "correct").toLowerCase() as any,
-                status: String(f.correctness || "correct").toLowerCase() === "correct" ? "Correct" : String(f.correctness || "correct").toLowerCase() === "partial" ? "Partial" : "Incorrect",
-                length_type: String(f.length_type || "to_the_point").toLowerCase() as any,
+                rating: parseRating(f.rating),
+                correctness: parseCorrectness(f.correctness),
+                status: correctnessLabel(parseCorrectness(f.correctness)),
+                length_type: parseLengthType(f.length_type),
                 comment: f.comment,
                 created_at: f.created_at,
               }
@@ -557,9 +562,9 @@ export async function GET(req: Request) {
         performance: {
           total_assistant: asstMsgs.length,
           total_evaluated: cFeedback.length,
-          correct: cCorrect,
-          partial: cPartial,
-          incorrect: cIncorrect,
+          correct: cTally.correct,
+          partial: cTally.partial,
+          incorrect: cTally.incorrect,
           accuracy: cAccuracy,
           average_rating: cAvgRating,
           rating_distribution: cRatingCounts,
@@ -586,10 +591,7 @@ export async function GET(req: Request) {
 
     const totalSessions = sessionRecords.length;
     const avgSessionDuration = totalSessions > 0 ? Math.floor(totalDurationAll / totalSessions) : 0;
-    const avgSessionAccuracy =
-      totalEvaluatedAll > 0
-        ? Number((((totalCorrectAll + totalPartialAll) / totalEvaluatedAll) * 100).toFixed(1))
-        : null;
+    const avgSessionAccuracy = accuracyPct(allSessionsTally);
 
     const sessionsKPIs = {
       total_sessions: totalSessions,
@@ -602,7 +604,7 @@ export async function GET(req: Request) {
     };
 
     const sessionInsights: any[] = [];
-    if (totalEvaluatedAll > 0 && avgSessionAccuracy !== null) {
+    if (avgSessionAccuracy !== null) {
       if (avgSessionAccuracy >= 75) {
         sessionInsights.push({
           id: "high-accuracy",
@@ -650,7 +652,7 @@ export async function GET(req: Request) {
         id: "all-finalized",
         type: "success",
         title: "All Sessions Finalized",
-        description: "All chat sessions have permanent analytics summaries recorded in the database.",
+        description: "Every chat session with a model reply has a permanent analytics summary recorded in the database.",
         metric_label: "Finalized",
         metric_value: "100%",
       });
@@ -735,6 +737,16 @@ export async function GET(req: Request) {
         stats: {
           ratings: { "1": 0, "2": 0, "3": 0, "4": 0 },
           correctness: { correct: 0, partial: 0, incorrect: 0 },
+          accuracy: {
+            accuracy: null,
+            strict_accuracy: null,
+            formula: ACCURACY_FORMULA,
+            rated: 0,
+            unrated: 0,
+            correct: 0,
+            partial: 0,
+            incorrect: 0,
+          },
           length_distribution: { short: 0, to_the_point: 0, lengthy: 0 },
         },
         trends: [
@@ -809,69 +821,63 @@ export async function GET(req: Request) {
     let ratingTotal = 0;
 
     for (const f of feedbackData) {
-      const r = String(f.rating || 4);
-      if (ratingCounts[r] !== undefined) {
-        ratingCounts[r] += 1;
-        ratingSum += Number(f.rating || 4);
+      const r = parseRating(f.rating);
+      if (r !== null) {
+        ratingCounts[String(r)] += 1;
+        ratingSum += r;
         ratingTotal += 1;
       }
     }
     const avgRating = ratingTotal > 0 ? Number((ratingSum / ratingTotal).toFixed(2)) : 0.0;
 
-    // 2. Correctness Metrics (% of total)
-    const correctnessCounts: Record<string, number> = { correct: 0, partial: 0, incorrect: 0 };
+    // 2. Correctness Metrics (% of rated replies; rows without a valid verdict are counted as unrated)
+    const correctnessCounts: CorrectnessTally = { correct: 0, partial: 0, incorrect: 0 };
     for (const f of feedbackData) {
-      const c = String(f.correctness || "correct").toLowerCase();
-      if (correctnessCounts[c] !== undefined) {
-        correctnessCounts[c] += 1;
-      } else {
-        correctnessCounts.correct += 1;
-      }
+      addVerdict(correctnessCounts, parseCorrectness(f.correctness));
     }
     const totalCount = feedbackData.length;
+    const ratedTotal = ratedCount(correctnessCounts);
+    const shareOfRated = (n: number) => (ratedTotal > 0 ? Number(((n / ratedTotal) * 100).toFixed(1)) : 0.0);
     const correctnessPct = {
-      correct: Number(((correctnessCounts.correct / totalCount) * 100).toFixed(1)),
-      partial: Number(((correctnessCounts.partial / totalCount) * 100).toFixed(1)),
-      incorrect: Number(((correctnessCounts.incorrect / totalCount) * 100).toFixed(1)),
+      correct: shareOfRated(correctnessCounts.correct),
+      partial: shareOfRated(correctnessCounts.partial),
+      incorrect: shareOfRated(correctnessCounts.incorrect),
+    };
+    const accuracySummary = {
+      accuracy: accuracyPct(correctnessCounts),
+      strict_accuracy: strictAccuracyPct(correctnessCounts),
+      formula: ACCURACY_FORMULA,
+      rated: ratedTotal,
+      unrated: totalCount - ratedTotal,
+      ...correctnessCounts,
     };
 
     // 3. Length Distribution
     const lengthCounts: Record<string, number> = { short: 0, to_the_point: 0, lengthy: 0 };
     for (const f of feedbackData) {
-      const l = String(f.length_type || "to_the_point").toLowerCase();
-      if (lengthCounts[l] !== undefined) {
-        lengthCounts[l] += 1;
-      } else {
-        lengthCounts.to_the_point += 1;
-      }
+      const l = parseLengthType(f.length_type);
+      if (l !== null) lengthCounts[l] += 1;
     }
 
     // 4. Day Trends
     const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
     const dayOrder = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-    const dayMap: Record<string, { total: number; correct: number; partial: number }> = {};
-    for (const d of dayOrder) dayMap[d] = { total: 0, correct: 0, partial: 0 };
+    const dayMap: Record<string, CorrectnessTally> = {};
+    for (const d of dayOrder) dayMap[d] = { correct: 0, partial: 0, incorrect: 0 };
 
     for (const f of feedbackData) {
       const date = new Date(f.created_at || Date.now());
       const dayStr = dayNames[date.getDay()];
-      if (dayMap[dayStr]) {
-        dayMap[dayStr].total += 1;
-        const c = String(f.correctness || "correct").toLowerCase();
-        if (c === "correct") dayMap[dayStr].correct += 1;
-        else if (c === "partial") dayMap[dayStr].partial += 1;
-      }
+      if (dayMap[dayStr]) addVerdict(dayMap[dayStr], parseCorrectness(f.correctness));
     }
 
     const trends = dayOrder.map((day) => {
       const item = dayMap[day];
-      const helpful = item.correct + item.partial;
-      const accuracy = item.total > 0 ? Number(((helpful / item.total) * 100).toFixed(1)) : 0.0;
       return {
         day,
-        total: item.total,
-        helpful,
-        accuracy,
+        total: ratedCount(item),
+        helpful: item.correct + item.partial,
+        accuracy: accuracyPct(item) ?? 0.0,
       };
     });
 
@@ -930,8 +936,8 @@ export async function GET(req: Request) {
       const previewText = modelResponse.trim().replace(/\s+/g, " ");
       const preview = previewText.length > 65 ? previewText.slice(0, 65) + "..." : previewText;
 
-      const rawStatus = String(row.correctness || "correct").toLowerCase();
-      const status = rawStatus === "correct" ? "Correct" : rawStatus === "partial" ? "Partial" : "Incorrect";
+      const verdict = parseCorrectness(row.correctness);
+      const rating = parseRating(row.rating);
 
       const rawTopic = resolveTopic(userQuery, row.category || chatDomains[cid]);
       const topic = DOMAIN_MAP[rawTopic] || "Other";
@@ -943,11 +949,11 @@ export async function GET(req: Request) {
         preview,
         user_query: userQuery,
         model_response: modelResponse,
-        feedback: (row.rating && row.rating >= 3 ? "up" : "down") as "up" | "down",
-        status,
-        rating: row.rating || 4,
-        correctness: rawStatus,
-        length_type: row.length_type || "to_the_point",
+        feedback: (rating !== null && rating >= 3 ? "up" : "down") as "up" | "down",
+        status: correctnessLabel(verdict),
+        rating,
+        correctness: verdict ?? "none",
+        length_type: parseLengthType(row.length_type),
       };
     });
 
@@ -956,6 +962,8 @@ export async function GET(req: Request) {
     // ==========================================
 
     // Table 1: Topic vs Accuracy
+    // `total` counts every feedback row in the topic (topic distribution); the correctness buckets
+    // count only rows with a valid verdict, and accuracy is computed over those.
     const topicStats: Record<
       string,
       { total: number; correct: number; partial: number; incorrect: number }
@@ -1018,28 +1026,16 @@ export async function GET(req: Request) {
       const previewText = modelResponse.trim().replace(/\s+/g, " ");
       const preview = previewText.length > 90 ? previewText.slice(0, 90) + "..." : previewText;
 
-      const rawStatus = String(row.correctness || "correct").toLowerCase() as
-        | "correct"
-        | "partial"
-        | "incorrect";
-      const status =
-        rawStatus === "correct"
-          ? ("Correct" as const)
-          : rawStatus === "partial"
-          ? ("Partial" as const)
-          : ("Incorrect" as const);
+      const verdict = parseCorrectness(row.correctness);
+      const rating = parseRating(row.rating);
 
       const rawResolved = resolveTopic(userQuery, row.category || chatDomains[cid]);
       const topic = DOMAIN_MAP[rawResolved] || "Other";
 
       // Aggregate into Table 1
-      if (topicStats[topic]) {
-        topicStats[topic].total += 1;
-        topicStats[topic][rawStatus] += 1;
-      } else {
-        topicStats["Other"].total += 1;
-        topicStats["Other"][rawStatus] += 1;
-      }
+      const topicBucket = topicStats[topic] || topicStats["Other"];
+      topicBucket.total += 1;
+      addVerdict(topicBucket, verdict);
 
       // Determine Session Phase for Table 3
       let phaseKey: "Start" | "Middle" | "End" = "Start";
@@ -1055,17 +1051,14 @@ export async function GET(req: Request) {
       }
 
       phaseStats[phaseKey].total += 1;
-      phaseStats[phaseKey][rawStatus] += 1;
+      addVerdict(phaseStats[phaseKey], verdict);
 
       // Aggregate Table 6
-      const rawLen = String(row.length_type || "to_the_point").toLowerCase() as
-        | "short"
-        | "to_the_point"
-        | "lengthy";
-      if (lengthStats[rawLen]) {
+      const rawLen = parseLengthType(row.length_type);
+      if (rawLen !== null) {
         lengthStats[rawLen].count += 1;
-        if (row.rating && row.rating >= 1 && row.rating <= 4) {
-          lengthStats[rawLen].ratingSum += Number(row.rating);
+        if (rating !== null) {
+          lengthStats[rawLen].ratingSum += rating;
           lengthStats[rawLen].ratingCount += 1;
         }
       }
@@ -1094,11 +1087,11 @@ export async function GET(req: Request) {
         user_query: userQuery,
         assistant_response: modelResponse,
         preview,
-        rating: Number(row.rating || 0),
-        correctness: rawStatus,
-        status,
+        rating,
+        correctness: verdict ?? "none",
+        status: correctnessLabel(verdict),
         response_time: respTime,
-        feedback_status: (row.rating && row.rating >= 3 ? "up" : "down") as "up" | "down",
+        feedback_status: (rating !== null && rating >= 3 ? "up" : "down") as "up" | "down",
         length_type: rawLen,
         comment: row.comment || undefined,
       };
@@ -1107,7 +1100,7 @@ export async function GET(req: Request) {
     // Formatted Table 1 Rows
     const tableTopicAccuracy = STANDARD_DOMAINS.map((dom) => {
       const s = topicStats[dom] || { total: 0, correct: 0, partial: 0, incorrect: 0 };
-      const accuracy = s.total > 0 ? Number((((s.correct + s.partial) / s.total) * 100).toFixed(1)) : 0.0;
+      const accuracy = accuracyPct(s) ?? 0.0;
       return {
         topic: dom,
         total_evaluated: s.total,
@@ -1126,7 +1119,7 @@ export async function GET(req: Request) {
     ];
     const tablePhaseAccuracy = phaseConfig.map((p) => {
       const s = phaseStats[p.phase];
-      const accuracy = s.total > 0 ? Number((((s.correct + s.partial) / s.total) * 100).toFixed(1)) : 0.0;
+      const accuracy = accuracyPct(s) ?? 0.0;
       return {
         phase: p.phase,
         phase_label: p.label,
@@ -1205,7 +1198,7 @@ export async function GET(req: Request) {
     // Graph 2: Accuracy per Topic
     const graphsAccuracyByTopic = STANDARD_DOMAINS.map((dom) => {
       const s = topicStats[dom] || { total: 0, correct: 0, partial: 0, incorrect: 0 };
-      const accuracy = s.total > 0 ? Number((((s.correct + s.partial) / s.total) * 100).toFixed(1)) : 0.0;
+      const accuracy = accuracyPct(s) ?? 0.0;
       return {
         topic: dom,
         accuracy,
@@ -1219,7 +1212,7 @@ export async function GET(req: Request) {
     // Graph 3: Accuracy vs Session Phase (Start -> Middle -> End)
     const graphsPhaseAccuracy = phaseConfig.map((p) => {
       const s = phaseStats[p.phase];
-      const accuracy = s.total > 0 ? Number((((s.correct + s.partial) / s.total) * 100).toFixed(1)) : null;
+      const accuracy = accuracyPct(s);
       return {
         phase: p.phase,
         label: p.label,
@@ -1347,8 +1340,8 @@ export async function GET(req: Request) {
       const s = topicStats[dom] || { total: 0, correct: 0, partial: 0, incorrect: 0 };
       const totalAi = topicMessageCounts[dom] || 0;
       const totalEval = s.total;
-      const strictAcc = totalEval > 0 ? Number(((s.correct / totalEval) * 100).toFixed(1)) : null;
-      const help = totalEval > 0 ? Number((((s.correct + s.partial) / totalEval) * 100).toFixed(1)) : null;
+      const strictAcc = strictAccuracyPct(s);
+      const help = accuracyPct(s);
       const rStat = topicFeedbackRatings[dom];
       const avgR = rStat && rStat.count > 0 ? Number((rStat.sum / rStat.count).toFixed(2)) : null;
       const coverage = totalAi > 0 ? Number(((totalEval / totalAi) * 100).toFixed(1)) : 0.0;
@@ -1371,14 +1364,8 @@ export async function GET(req: Request) {
     const activeTopicsCount = topicMetricsList.filter((t) => t.total_ai_responses > 0 || t.evaluated_responses > 0).length;
     const totalAiSum = assistantMessages.length;
     const totalEvalSum = totalCount;
-    let sumCorrect = 0;
-    let sumPartial = 0;
-    for (const dom of STANDARD_DOMAINS) {
-      sumCorrect += topicStats[dom]?.correct || 0;
-      sumPartial += topicStats[dom]?.partial || 0;
-    }
-    const overallStrict = totalEvalSum > 0 ? Number(((sumCorrect / totalEvalSum) * 100).toFixed(1)) : null;
-    const overallHelp = totalEvalSum > 0 ? Number((((sumCorrect + sumPartial) / totalEvalSum) * 100).toFixed(1)) : null;
+    const overallStrict = strictAccuracyPct(correctnessCounts);
+    const overallHelp = accuracyPct(correctnessCounts);
     const overallCoverage = totalAiSum > 0 ? Number(((totalEvalSum / totalAiSum) * 100).toFixed(1)) : 0.0;
 
     const topicsDistribution = STANDARD_DOMAINS.map((dom) => {
@@ -1413,7 +1400,7 @@ export async function GET(req: Request) {
       topicInsights.push({
         id: "highest-accuracy-topic",
         type: "success",
-        title: `Highest Accuracy: ${highest.topic}`,
+        title: `Highest Strict Accuracy: ${highest.topic}`,
         description: `${highest.topic} leads in strict correctness with ${highest.strict_accuracy}% (${highest.correct}/${highest.evaluated_responses} evaluated replies marked correct).`,
         metric_label: "Strict Accuracy",
         metric_value: `${highest.strict_accuracy}%`,
@@ -1485,6 +1472,7 @@ export async function GET(req: Request) {
       stats: {
         ratings: ratingCounts,
         correctness: correctnessPct,
+        accuracy: accuracySummary,
         length_distribution: lengthCounts,
       },
       trends,

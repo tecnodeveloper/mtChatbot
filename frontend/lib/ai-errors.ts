@@ -246,6 +246,19 @@ export function isAIErrorContent(content?: string | null): boolean {
 }
 
 /**
+ * True when a stored message row is a failed attempt: an assistant row holding an error placeholder.
+ * FR10 logs these with their duration, but they are not model replies — they cannot be rated, and
+ * analytics must leave them out of reply counts and response-time statistics.
+ */
+export function isFailedAttempt(message: { role?: string | null; content?: unknown }): boolean {
+  return (
+    message.role === "assistant" &&
+    typeof message.content === "string" &&
+    isAIErrorContent(message.content)
+  );
+}
+
+/**
  * Renders a classified error as the assistant-visible message body.
  */
 export function formatAIErrorContent(spec: AIErrorSpec): string {

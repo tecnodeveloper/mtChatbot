@@ -141,10 +141,17 @@ export const TableReplyCorrectness: FC<TableReplyCorrectnessProps> = ({
             Partial
           </span>
         );
-      default:
+      case "Incorrect":
         return (
           <span className="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 border border-zinc-200 dark:border-zinc-700/50">
             Incorrect
+          </span>
+        );
+      default:
+        // A row with no valid verdict is shown as unrated, never as Incorrect
+        return (
+          <span className="px-2.5 py-0.5 rounded-full text-[11px] font-medium text-muted-foreground border border-dashed border-border">
+            Unrated
           </span>
         );
     }

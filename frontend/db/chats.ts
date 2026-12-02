@@ -1,4 +1,5 @@
 import { createBrowserSupabaseClient } from "@/lib/supabase";
+import { validateFeedbackValues } from "@/lib/analytics-metrics";
 
 const supabase = createBrowserSupabaseClient();
 
@@ -87,6 +88,7 @@ export const submitFeedback = async (feedback: {
   comment?: string;
   category?: string;
 }) => {
+  const values = validateFeedbackValues(feedback);
   const { data, error } = await supabase
     .from("feedback")
     .insert([
@@ -94,9 +96,9 @@ export const submitFeedback = async (feedback: {
         chat_id: feedback.chat_id,
         user_id: feedback.user_id,
         message_id: feedback.message_id,
-        rating: feedback.rating,
-        correctness: feedback.correctness || "none",
-        length_type: feedback.length_type || "none",
+        rating: values.rating,
+        correctness: values.correctness,
+        length_type: values.length_type,
         comment: feedback.comment,
         category: feedback.category,
       },
