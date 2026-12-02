@@ -4,9 +4,41 @@
  * Run with: node scripts/test-analytics-pipeline.mjs
  */
 
+import { readFileSync, existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
 const BASE_URL = process.env.BASE_URL || "http://localhost:3000";
-const TEST_USER_ID = "0e62b6c3-c794-42cb-a139-bd5bd48cdad8";
-const KNOWN_CHAT_ID = "a0f189f7-d4cb-439f-a59b-bc89ab2fbf0b";
+
+// Analytics require a sign-in, so the suite runs as the local-only test account whose credentials
+// live in the gitignored frontend/.env.test.local (TEST_USER_EMAIL, TEST_USER_PASSWORD, TEST_USER_ID,
+// and FOREIGN_CHAT_ID: any chat owned by a different user, used only for the 403 check).
+const envFile = fileURLToPath(new URL("../.env.test.local", import.meta.url));
+if (!existsSync(envFile)) {
+  console.error("Missing frontend/.env.test.local with the test account credentials.");
+  process.exit(1);
+}
+const testEnv = Object.fromEntries(
+  readFileSync(envFile, "utf-8")
+    .split("\n")
+    .filter((l) => l.includes("=") && !l.trim().startsWith("#"))
+    .map((l) => [l.slice(0, l.indexOf("=")).trim(), l.slice(l.indexOf("=") + 1).trim()])
+);
+const TEST_USER_ID = testEnv.TEST_USER_ID;
+const FOREIGN_CHAT_ID = testEnv.FOREIGN_CHAT_ID;
+let KNOWN_CHAT_ID = null; // a chat owned by the test account, resolved after sign-in
+
+let sessionCookie = "";
+async function signIn() {
+  const res = await fetch(`${BASE_URL}/api/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: testEnv.TEST_USER_EMAIL, password: testEnv.TEST_USER_PASSWORD }),
+  });
+  if (!res.ok) throw new Error(`Test account sign-in failed (HTTP ${res.status})`);
+  sessionCookie = res.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
+}
+const authedFetch = (url, init = {}) =>
+  fetch(url, { ...init, headers: { ...(init.headers || {}), Cookie: sessionCookie } });
 
 let passed = 0;
 let failed = 0;
@@ -25,6 +57,8 @@ async function runTests() {
   console.log("\n========================================================");
   console.log("  RUNNING COMPLETE ANALYTICS END-TO-END AUDIT SUITE");
   console.log("========================================================\n");
+
+  await signIn();
 
   // ----------------------------------------------------
   // Test Suite 1: Backend Health Check Integration
@@ -46,14 +80,16 @@ async function runTests() {
   // ----------------------------------------------------
   console.log("\nSuite 2: Security & Authorization (/api/analytics)");
   try {
-    // Missing user_id should return 400 Bad Request
-    const resNoUser = await fetch(`${BASE_URL}/api/analytics`);
-    assert(resNoUser.status === 400, `Request without user_id returns 400 Bad Request (got ${resNoUser.status})`);
-    const noUserData = await resNoUser.json();
-    assert(noUserData.error === "Missing user_id", "Error message identifies missing user_id");
+    // Without a sign-in nobody's analytics are returned, whatever user_id the URL names
+    const resNoUser = await fetch(`${BASE_URL}/api/analytics?user_id=${TEST_USER_ID}`);
+    assert(resNoUser.status === 401, `Request without a sign-in returns 401 (got ${resNoUser.status})`);
+
+    // A signed-in user cannot read another user's analytics by changing user_id
+    const resForeign = await authedFetch(`${BASE_URL}/api/analytics?user_id=00000000-0000-0000-0000-000000000001`);
+    assert(resForeign.status === 403, `Another user's user_id returns 403 (got ${resForeign.status})`);
 
     // Valid authenticated user query
-    const resAuth = await fetch(`${BASE_URL}/api/analytics?user_id=${TEST_USER_ID}`);
+    const resAuth = await authedFetch(`${BASE_URL}/api/analytics?user_id=${TEST_USER_ID}`);
     assert(resAuth.status === 200, `Authenticated request returns 200 OK (got ${resAuth.status})`);
     const analytics = await resAuth.json();
     assert(analytics.summary !== undefined, "Payload contains 'summary'");
@@ -71,7 +107,7 @@ async function runTests() {
   // ----------------------------------------------------
   console.log("\nSuite 3: Overview Module Metric Integrity");
   try {
-    const res = await fetch(`${BASE_URL}/api/analytics?user_id=${TEST_USER_ID}`);
+    const res = await authedFetch(`${BASE_URL}/api/analytics?user_id=${TEST_USER_ID}`);
     const data = await res.json();
     const { summary, stats } = data;
 
@@ -93,7 +129,7 @@ async function runTests() {
   // ----------------------------------------------------
   console.log("\nSuite 4: Tables Module (FR19 - 6 Analytical Tables)");
   try {
-    const res = await fetch(`${BASE_URL}/api/analytics?user_id=${TEST_USER_ID}`);
+    const res = await authedFetch(`${BASE_URL}/api/analytics?user_id=${TEST_USER_ID}`);
     const data = await res.json();
     const tables = data.tables;
 
@@ -132,7 +168,7 @@ async function runTests() {
   // ----------------------------------------------------
   console.log("\nSuite 5: Graphs Module (FR20 - 7 Visualizations)");
   try {
-    const res = await fetch(`${BASE_URL}/api/analytics?user_id=${TEST_USER_ID}`);
+    const res = await authedFetch(`${BASE_URL}/api/analytics?user_id=${TEST_USER_ID}`);
     const data = await res.json();
     const graphs = data.graphs;
 
@@ -152,7 +188,7 @@ async function runTests() {
   // ----------------------------------------------------
   console.log("\nSuite 6: Sessions Module & Lifecycle (FR7, FR16, FR21, FR22)");
   try {
-    const res = await fetch(`${BASE_URL}/api/analytics?user_id=${TEST_USER_ID}`);
+    const res = await authedFetch(`${BASE_URL}/api/analytics?user_id=${TEST_USER_ID}`);
     const data = await res.json();
     const sessions = data.sessions;
 
@@ -180,34 +216,45 @@ async function runTests() {
   // ----------------------------------------------------
   console.log("\nSuite 7: Permanent Summary API & Idempotency (FR22)");
   try {
-    // GET summary for known chat
-    const getRes = await fetch(`${BASE_URL}/api/analytics/summary?chat_id=${KNOWN_CHAT_ID}`);
+    // GET summary for a chat the test account owns (resolved from its own analytics)
+    const own = await (await authedFetch(`${BASE_URL}/api/analytics`)).json();
+    KNOWN_CHAT_ID = own.sessions?.sessions?.[0]?.id;
+    assert(Boolean(KNOWN_CHAT_ID), `Test account has a chat to summarise (${KNOWN_CHAT_ID})`);
+
+    // Finalize first so the GET below has a saved summary to return
+    const postRes1 = await authedFetch(`${BASE_URL}/api/analytics/summary`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chat_id: KNOWN_CHAT_ID, allow_partial: true }),
+    });
+    assert(postRes1.status === 200, `POST /api/analytics/summary returns 200 OK (got ${postRes1.status})`);
+
+    const getRes = await authedFetch(`${BASE_URL}/api/analytics/summary?chat_id=${KNOWN_CHAT_ID}`);
     assert(getRes.status === 200, `GET /api/analytics/summary returns 200 OK`);
     const summaryData = await getRes.json();
     assert(summaryData.summary?.chat_id === KNOWN_CHAT_ID, `Summary chat_id matches (${summaryData.summary?.chat_id})`);
 
     // POST summary idempotency test (repeat call must succeed without duplicate key error)
-    const postRes1 = await fetch(`${BASE_URL}/api/analytics/summary`, {
+    const postRes2 = await authedFetch(`${BASE_URL}/api/analytics/summary`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ chat_id: KNOWN_CHAT_ID, user_id: TEST_USER_ID, allow_partial: true }),
-    });
-    assert(postRes1.status === 200, `POST /api/analytics/summary returns 200 OK (got ${postRes1.status})`);
-
-    const postRes2 = await fetch(`${BASE_URL}/api/analytics/summary`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ chat_id: KNOWN_CHAT_ID, user_id: TEST_USER_ID, allow_partial: true }),
+      body: JSON.stringify({ chat_id: KNOWN_CHAT_ID, allow_partial: true }),
     });
     assert(postRes2.status === 200, `Idempotent repeat POST returns 200 OK (no duplicate row error)`);
 
-    // Cross-user authorization check (foreign user trying to finalize chat)
-    const foreignRes = await fetch(`${BASE_URL}/api/analytics/summary`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ chat_id: KNOWN_CHAT_ID, user_id: "unauthorized_user_9999" }),
-    });
-    assert(foreignRes.status === 403, `Unauthorized user cannot finalize foreign chat (got HTTP ${foreignRes.status})`);
+    // Cross-user authorization: the test account must not read or finalize another user's chat
+    if (FOREIGN_CHAT_ID) {
+      const foreignGet = await authedFetch(`${BASE_URL}/api/analytics/summary?chat_id=${FOREIGN_CHAT_ID}`);
+      assert(foreignGet.status === 403, `Cannot read a foreign chat's summary (got HTTP ${foreignGet.status})`);
+      const foreignRes = await authedFetch(`${BASE_URL}/api/analytics/summary`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chat_id: FOREIGN_CHAT_ID }),
+      });
+      assert(foreignRes.status === 403, `Unauthorized user cannot finalize foreign chat (got HTTP ${foreignRes.status})`);
+    } else {
+      assert(false, "FOREIGN_CHAT_ID missing from .env.test.local — cross-user check not run");
+    }
   } catch (err) {
     assert(false, `Summary API tests failed: ${err.message}`);
   }
@@ -217,7 +264,7 @@ async function runTests() {
   // ----------------------------------------------------
   console.log("\nSuite 8: Topics Module (FR15, FR17, FR20, FR21)");
   try {
-    const res = await fetch(`${BASE_URL}/api/analytics?user_id=${TEST_USER_ID}`);
+    const res = await authedFetch(`${BASE_URL}/api/analytics?user_id=${TEST_USER_ID}`);
     const data = await res.json();
     const topicsModule = data.topics_module;
 
@@ -251,9 +298,9 @@ async function runTests() {
   // ----------------------------------------------------
   console.log("\nSuite 9: Date Range Filtering (time_range parameter)");
   try {
-    const resAll = await fetch(`${BASE_URL}/api/analytics?user_id=${TEST_USER_ID}&time_range=all`);
+    const resAll = await authedFetch(`${BASE_URL}/api/analytics?user_id=${TEST_USER_ID}&time_range=all`);
     const dataAll = await resAll.json();
-    const resWeek = await fetch(`${BASE_URL}/api/analytics?user_id=${TEST_USER_ID}&time_range=week`);
+    const resWeek = await authedFetch(`${BASE_URL}/api/analytics?user_id=${TEST_USER_ID}&time_range=week`);
     const dataWeek = await resWeek.json();
 
     assert(resAll.status === 200, "Query with time_range=all returns 200 OK");

@@ -1,10 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { finalizeSession } from "@/lib/finalize-session";
+import { getRouteUser } from "@/lib/route-auth";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(req: Request) {
+export async function GET(req: NextRequest) {
   try {
+    const user = await getRouteUser(req, new NextResponse());
+    if (!user) {
+      return NextResponse.json({ error: "Not signed in" }, { status: 401 });
+    }
+
     const { searchParams } = new URL(req.url);
     const chatId = searchParams.get("chat_id");
 
@@ -21,7 +27,20 @@ export async function GET(req: Request) {
       "Content-Type": "application/json",
     };
 
-    const res = await fetch(`${supabaseUrl}/rest/v1/analytics_summary?select=*&chat_id=eq.${chatId}`, {
+    // Ownership, as in finalize-session: the service-role key below bypasses row-level security
+    const chatRes = await fetch(
+      `${supabaseUrl}/rest/v1/chats?select=id,user_id&id=eq.${encodeURIComponent(chatId)}`,
+      { headers, cache: "no-store" }
+    );
+    const chats = chatRes.ok ? await chatRes.json() : [];
+    if (chats.length === 0) {
+      return NextResponse.json({ error: "Chat not found" }, { status: 404 });
+    }
+    if (chats[0].user_id !== user.id) {
+      return NextResponse.json({ error: "Unauthorized access to this chat session" }, { status: 403 });
+    }
+
+    const res = await fetch(`${supabaseUrl}/rest/v1/analytics_summary?select=*&chat_id=eq.${encodeURIComponent(chatId)}`, {
       headers,
       cache: "no-store",
     });

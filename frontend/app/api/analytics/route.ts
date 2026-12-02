@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { getRouteUser } from "@/lib/route-auth";
 
 export const dynamic = "force-dynamic";
 
@@ -19,11 +20,30 @@ import {
 } from "@/lib/analytics-metrics";
 const VALID_DOMAINS = TOPIC_CODES;
 
-export async function GET(req: Request) {
+export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
-    const userId = searchParams.get("user_id") || searchParams.get("userId");
-    const sessionId = searchParams.get("session_id") || searchParams.get("chat_id") || searchParams.get("sessionId");
+
+    // Whose analytics: always the signed-in user, never an id taken from the URL. The queries below
+    // use the service-role key, which bypasses row-level security, so this check is the isolation.
+    const user = await getRouteUser(req, new NextResponse());
+    if (!user) {
+      return NextResponse.json(
+        { error: "Not signed in", message: "Please log in to view your personalized analytics." },
+        { status: 401 }
+      );
+    }
+    const requestedUserId = searchParams.get("user_id") || searchParams.get("userId");
+    if (requestedUserId && requestedUserId !== user.id) {
+      return NextResponse.json(
+        { error: "Forbidden", message: "You can only view your own analytics." },
+        { status: 403 }
+      );
+    }
+    const userId = user.id;
+
+    const rawSessionId = searchParams.get("session_id") || searchParams.get("chat_id") || searchParams.get("sessionId");
+    const sessionId = rawSessionId ? encodeURIComponent(rawSessionId) : null;
     const timeRange = searchParams.get("time_range") || searchParams.get("timeRange") || searchParams.get("period");
 
     let dateFilter = "";
@@ -49,16 +69,6 @@ export async function GET(req: Request) {
       Authorization: `Bearer ${supabaseKey}`,
       "Content-Type": "application/json",
     };
-
-    if (!userId) {
-      return NextResponse.json(
-        {
-          error: "Missing user_id",
-          message: "Please log in to view your personalized analytics.",
-        },
-        { status: 400 }
-      );
-    }
 
     const sessionFilter = sessionId && sessionId !== "all" ? `&chat_id=eq.${sessionId}` : "";
     // Every order ends in the unique id so paging (lib/supabase-rest.ts) is stable across requests
