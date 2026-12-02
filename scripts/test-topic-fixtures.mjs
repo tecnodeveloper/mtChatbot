@@ -7,7 +7,7 @@ import { classifyTopic, TOPIC_CODES } from "../lib/classify-topic.ts";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const fixturesPath = path.resolve(__dirname, "../../shared/topic-fixtures.json");
+const fixturesPath = path.resolve(__dirname, "../topic-fixtures.json");
 assert(fs.existsSync(fixturesPath), `Fixtures file missing at ${fixturesPath}`);
 
 const fixtures = JSON.parse(fs.readFileSync(fixturesPath, "utf-8"));

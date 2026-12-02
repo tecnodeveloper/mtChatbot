@@ -10,11 +10,11 @@ import { fileURLToPath } from "node:url";
 const BASE_URL = process.env.BASE_URL || "http://localhost:3000";
 
 // Analytics require a sign-in, so the suite runs as the local-only test account whose credentials
-// live in the gitignored frontend/.env.test.local (TEST_USER_EMAIL, TEST_USER_PASSWORD, TEST_USER_ID,
+// live in the gitignored .env.test.local (TEST_USER_EMAIL, TEST_USER_PASSWORD, TEST_USER_ID,
 // and FOREIGN_CHAT_ID: any chat owned by a different user, used only for the 403 check).
 const envFile = fileURLToPath(new URL("../.env.test.local", import.meta.url));
 if (!existsSync(envFile)) {
-  console.error("Missing frontend/.env.test.local with the test account credentials.");
+  console.error("Missing .env.test.local with the test account credentials.");
   process.exit(1);
 }
 const testEnv = Object.fromEntries(

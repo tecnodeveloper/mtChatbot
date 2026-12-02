@@ -7,7 +7,7 @@ import { classifyAIError, mapHttpStatusToErrorKind, AI_ERROR_TAXONOMY } from "..
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const fixturesPath = path.resolve(__dirname, "../../shared/ai-error-fixtures.json");
+const fixturesPath = path.resolve(__dirname, "../ai-error-fixtures.json");
 assert(fs.existsSync(fixturesPath), `Fixtures file missing at ${fixturesPath}`);
 
 const fixtures = JSON.parse(fs.readFileSync(fixturesPath, "utf-8"));

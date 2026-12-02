@@ -50,3 +50,6 @@ learning-reference.md
 # Build artifacts & local CLI state
 *.tsbuildinfo
 **/supabase/.temp/
+
+# Keep the documented environment template tracked despite *.env* above
+!.env.example

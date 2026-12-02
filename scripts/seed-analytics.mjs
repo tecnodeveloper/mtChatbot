@@ -1,7 +1,7 @@
 /**
  * Dev-only seed script: realistic analytics dummy data
  * Target user: recluzedev@gmail.com (0e62b6c3-c794-42cb-a139-bd5bd48cdad8)
- * Run from: frontend/  ->  node scripts/seed-analytics.mjs
+ * Run from the project root  ->  node scripts/seed-analytics.mjs
  */
 
 import { readFileSync } from "fs";

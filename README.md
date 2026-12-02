@@ -131,33 +131,34 @@ Session Lifecycle chapter.
 ## Repository Layout
 
 ```
-multiturn_chatbot/
-├── frontend/                       Next.js 16 application
-│   ├── app/
-│   │   ├── (auth)/                 Login and signup route group
-│   │   ├── (chat)/                 Protected route group
-│   │   │   ├── dashboard/          Chat interface
-│   │   │   ├── analytics/          Analytics routes: overview, sessions,
-│   │   │   │                       sessions/[sessionId], graphs, tables
-│   │   │   └── templates/          Domain template browser
-│   │   ├── account/                Profile and settings
-│   │   └── api/                    Edge API routes (chat, analytics, auth, health)
-│   ├── components/                 Chat, analytics, sidebar, feedback, templates, ui
-│   ├── context/                    auth-context, chat-context
-│   ├── hooks/                      use-dashboard, use-analytics
-│   ├── lib/                        Service layer (see key modules below)
-│   ├── db/                         Direct Supabase query helpers
-│   ├── types/                      Shared TypeScript types
-│   ├── scripts/                    Seed + fixture test scripts (Node)
-│   ├── supabase/migrations/        11 versioned SQL migrations
-│   └── proxy.ts                    Auth proxy / route protection
-│
-└── shared/                         Test fixtures (asserted by `npm test`)
-    ├── topic-fixtures.json         Topic classification fixtures
-    └── ai-error-fixtures.json      Error classification fixtures
+multiturn_chatbot/                  One Next.js 16 project at the repository root
+├── app/
+│   ├── (auth)/                     Login and signup route group
+│   ├── (chat)/                     Protected route group
+│   │   ├── dashboard/              Chat interface
+│   │   ├── analytics/              Analytics routes: overview, sessions,
+│   │   │                           sessions/[sessionId], graphs, tables
+│   │   └── templates/              Domain template browser
+│   ├── account/                    Profile and settings
+│   └── api/                        Route handlers (chat, analytics, auth, health)
+├── components/                     Chat, analytics, sidebar, feedback, templates, ui
+├── context/                        auth-context, chat-context
+├── hooks/                          use-dashboard, use-analytics
+├── lib/                            Service layer (see key modules below)
+├── db/                             Direct Supabase query helpers
+├── types/                          Shared TypeScript types
+├── public/                         Static assets
+├── styles/                         Global styles
+├── scripts/                        Seed and test scripts (Node)
+├── supabase/                       Supabase CLI config and 12 versioned SQL migrations
+├── proxy.ts                        Auth proxy / route protection
+├── topic-fixtures.json             Topic classification fixtures (asserted by `npm test`)
+├── ai-error-fixtures.json          Error classification fixtures (asserted by `npm test`)
+├── .env.example                    Environment template (copy to .env.local)
+└── package.json, next.config.ts, tsconfig.json, tailwind.config.ts
 ```
 
-**Key frontend modules**
+**Key client modules**
 
 | Path | Responsibility |
 |:---|:---|
@@ -242,23 +243,21 @@ git clone https://github.com/tecnodeveloper/multiturn_chatbot.git
 cd multiturn_chatbot
 ```
 
-### Frontend
+### Install
 
 ```bash
-cd frontend
 cp .env.example .env.local     # then fill in the values (see Configuration)
 npm install
 ```
 
 ### Database
 
-Apply the migrations in `frontend/supabase/migrations/` to your Supabase project, in filename
-order. If you use the Supabase CLI:
+Apply the migrations in `supabase/migrations/` to your Supabase project, in filename
+order. If you use the Supabase CLI (installed as a dev dependency, so run it with `npx`):
 
 ```bash
-cd frontend
-supabase link --project-ref <your-project-ref>
-supabase db push
+npx supabase link --project-ref <your-project-ref>
+npx supabase db push
 ```
 
 Migrations must be applied before first use, otherwise topic persistence and session
@@ -279,7 +278,7 @@ Then select Ollama as the provider in the dashboard.
 
 ## Configuration
 
-All environment variables live in `frontend/.env.local`.
+All environment variables live in `.env.local` at the project root.
 
 ```env
 # Supabase
@@ -318,12 +317,11 @@ inlined into the client bundle. Provider keys must be `GEMINI_API_KEY` (server-s
 ## Running the Project
 
 ```bash
-cd frontend
 npm run dev
 # http://localhost:3000
 ```
 
-The frontend and Supabase are all the application needs; there is no separate backend process.
+The Next.js app and Supabase are all the application needs; there is no separate backend process.
 
 ---
 
@@ -331,7 +329,7 @@ The frontend and Supabase are all the application needs; there is no separate ba
 
 ## Scripts
 
-**Frontend (npm)**
+**npm**
 
 ```bash
 npm run dev            # Development server (http://localhost:3000)
@@ -340,17 +338,17 @@ npm run start          # Production server
 npm run lint           # ESLint
 npm run lint:fix       # ESLint autofix
 npm run type-check     # tsc --noEmit
-npm test               # Unit tests: metrics, health check, pagination, shared fixtures
+npm test               # Unit tests: metrics, health check, pagination, fixture files
 npm run format:write   # Prettier write
 npm run format:check   # Prettier check
 ```
 
-**Frontend (Node scripts in `frontend/scripts/`)**
+**Node scripts in `scripts/`**
 
 ```bash
 node scripts/seed-analytics.mjs          # Seed demo data. WARNING: first deletes every chat of TARGET_EMAIL
-node scripts/test-topic-fixtures.mjs     # Assert TS classifier against shared/topic-fixtures.json
-node scripts/test-ai-error-fixtures.mjs  # Assert TS taxonomy against shared/ai-error-fixtures.json
+node scripts/test-topic-fixtures.mjs     # Assert TS classifier against topic-fixtures.json
+node scripts/test-ai-error-fixtures.mjs  # Assert TS taxonomy against ai-error-fixtures.json
 node scripts/test-analytics-pipeline.mjs # Pipeline smoke test (needs a running app and .env.test.local)
 ```
 
@@ -360,7 +358,7 @@ node scripts/test-analytics-pipeline.mjs # Pipeline smoke test (needs a running 
 
 ## API Reference
 
-### Frontend pages (port 3000)
+### Pages (port 3000)
 
 | Route | Description |
 |:---|:---|
@@ -376,7 +374,7 @@ node scripts/test-analytics-pipeline.mjs # Pipeline smoke test (needs a running 
 | `/templates` | Domain template browser (protected) |
 | `/account` | Profile and settings (protected) |
 
-### Frontend API routes (port 3000)
+### API routes (port 3000)
 
 | Route | Method | Description |
 |:---|:---|:---|
@@ -399,7 +397,7 @@ node scripts/test-analytics-pipeline.mjs # Pipeline smoke test (needs a running 
 
 ## Database Schema
 
-Managed by **11 versioned migrations** in `frontend/supabase/migrations/`.
+Managed by **12 versioned migrations** in `supabase/migrations/`.
 
 | Table | Purpose |
 |:---|:---|
@@ -433,8 +431,8 @@ owning `chats` row.
 
 ## Topic Classification
 
-The canonical model lives in `frontend/lib/classify-topic.ts` and is held to
-`shared/topic-fixtures.json` by `npm test`.
+The canonical model lives in `lib/classify-topic.ts` and is held to `topic-fixtures.json` by
+`npm test`.
 
 **Canonical codes and display labels**
 
@@ -474,7 +472,7 @@ A session progresses through three phases, computed from turn count and stored o
 
 **Finalization** permanently records a session's performance summary as a single
 `analytics_summary` row. It is an authenticated server operation implemented once in
-`frontend/lib/finalize-session.ts` and used by every trigger:
+`lib/finalize-session.ts` and used by every trigger:
 
 1. The user's explicit **End and Finalize Session** action in the session detail view.
 2. A server-side safety net (`/api/analytics/sessions/finalize-stale`) that finalizes the user's
@@ -499,8 +497,8 @@ Finalization is deliberately **not** hooked to logout. Logout is client-initiate
 ## Error Handling
 
 Provider failures are classified into one canonical taxonomy rather than being flattened into
-arbitrary codes. The definitions live in `frontend/lib/ai-errors.ts`, verified against
-`shared/ai-error-fixtures.json`.
+arbitrary codes. The definitions live in `lib/ai-errors.ts`, verified against
+`ai-error-fixtures.json`.
 
 | Kind | Code | Retryable | Condition |
 |:---|:---|:---|:---|
@@ -573,25 +571,21 @@ rows that belong to the signed-in user.
 ## Testing
 
 ```bash
-# Unit tests and shared fixtures
-cd frontend
+# Unit tests and fixtures
 npm test
 
 # Pipeline smoke test against the running app (signs in as a local test account
-# whose credentials are in the gitignored frontend/.env.test.local)
-cd frontend
+# whose credentials are in the gitignored .env.test.local)
 node scripts/test-analytics-pipeline.mjs
 
 # Type checking
-cd frontend
 npm run type-check
 
 # End-to-end (Playwright)
-cd frontend
 npx playwright test
 ```
 
-`npm test` asserts the topic classifier and the AI error taxonomy against the shared fixtures, and
+`npm test` asserts the topic classifier and the AI error taxonomy against the root fixture files, and
 covers the accuracy formula, the health check and pagination with 2,500 rows.
 
 ---
@@ -603,7 +597,7 @@ covers the accuracy formula, the health check and pagination with 2,500 rows.
 | Symptom | Cause | Resolution |
 |:---|:---|:---|
 | Analytics page shows an offline state | Database unreachable before any data loaded | Check Supabase is running and `NEXT_PUBLIC_SUPABASE_URL` is correct |
-| Topic or finalization writes fail | Migrations not applied | Apply all migrations in `frontend/supabase/migrations/` in order |
+| Topic or finalization writes fail | Migrations not applied | Apply all migrations in `supabase/migrations/` in order |
 | `invalid input value for enum` on domains | Enum migration missing | Run the canonical domain enum migration |
 | AI failures show an unexpected code | Expected | Errors are classified by kind (see Error Handling), not by prose |
 | Ollama provider errors | No local Ollama instance | Start Ollama and confirm `OLLAMA_URL` |
@@ -626,7 +620,7 @@ classification, session phase tracking, and an analytics module with tables and 
 ```json
 {
   "name": "multiturn-chatbot",
-  "frontend": { "framework": "next", "version": "16.2.6", "lang": "typescript", "port": 3000 },
+  "app": { "framework": "next", "version": "16.2.6", "lang": "typescript", "port": 3000, "root": "." },
   "backend": { "framework": "next-route-handlers", "lang": "typescript", "port": 3000 },
   "database": { "provider": "supabase", "engine": "postgres", "rls": true },
   "ai": { "default_provider": "gemini", "alt_provider": "ollama" },
@@ -635,21 +629,21 @@ classification, session phase tracking, and an analytics module with tables and 
     "domain_category_type": ["MachineLearning", "DeepLearning", "HealthcareAI", "PowerSystems", "E-commerceAI", "Other"]
   },
   "canonical_modules": {
-    "topic_ts": "frontend/lib/classify-topic.ts",
-    "errors_ts": "frontend/lib/ai-errors.ts",
-    "finalize": "frontend/lib/finalize-session.ts"
+    "topic_ts": "lib/classify-topic.ts",
+    "errors_ts": "lib/ai-errors.ts",
+    "finalize": "lib/finalize-session.ts"
   },
-  "contracts": ["shared/topic-fixtures.json", "shared/ai-error-fixtures.json"]
+  "contracts": ["topic-fixtures.json", "ai-error-fixtures.json"]
 }
 ```
 
 **Commands**
 
 ```bash
-cd frontend && npm install && npm run dev        # UI on :3000
-cd frontend && npm run type-check                # type check
-cd frontend && npm run build                     # build
-cd frontend && npm test                          # unit tests + shared fixtures
+npm install && npm run dev        # app on :3000
+npm run type-check                # type check
+npm run build                     # build (stop `npm run dev` first)
+npm test                          # unit tests + fixtures
 ```
 
 **Conventions and invariants**

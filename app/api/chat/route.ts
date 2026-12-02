@@ -55,7 +55,7 @@ export async function POST(req: Request) {
 
     if (!apiKey && provider !== "Ollama") {
       const errSpec = classifyAIError({
-        message: `${provider} API key not found. Please verify GEMINI_API_KEY in frontend/.env.local`,
+        message: `${provider} API key not found. Please verify GEMINI_API_KEY in .env.local`,
         kind: "MISCONFIG",
       });
       return new Response(
